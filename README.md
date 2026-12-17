@@ -4,6 +4,19 @@
 [![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)](https://www.python.org/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.22-orange?logo=tensorflow)](https://www.tensorflow.org/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.68-FF4B4B?logo=streamlit)](https://streamlit.io/)
+## Application Screenshots
+
+### 1. Application Interface
+![SurfaceIQ Application Interface](screenshots/app_interface.png)
+
+### 2. Image Inspection
+![SurfaceIQ Image Inspection](screenshots/image_inspection.png)
+
+### 3. CNN Prediction
+![SurfaceIQ Prediction Results](screenshots/prediction.png)
+
+### 4. Grad-CAM Visualization
+![SurfaceIQ Grad-CAM Results](screenshots/Grad_cam_visulaisation_results.png)
 
 **SurfaceIQ** is a deep learning-based industrial surface defect classification system that uses a Convolutional Neural Network (CNN) to identify six types of steel surface defects.
 
