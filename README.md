@@ -1,17 +1,19 @@
-# SurfaceIQ — Industrial Surface Defect Classification Using CNN
+# SurfaceIQ — Explainable AI for Industrial Surface Defect Classification
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit-red?logo=streamlit)](https://surfaceiq-fda9zgzwgku4tvhsz8khdm.streamlit.app/)
 [![Python](https://img.shields.io/badge/Python-3.11-blue?logo=python)](https://www.python.org/)
 [![TensorFlow](https://img.shields.io/badge/TensorFlow-2.22-orange?logo=tensorflow)](https://www.tensorflow.org/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.68-FF4B4B?logo=streamlit)](https://streamlit.io/)
 
-**SurfaceIQ** is a CNN-based industrial surface defect classification application designed to identify six types of defects in steel surfaces using image processing and deep learning.
+**SurfaceIQ** is a deep learning-based industrial surface defect classification system that uses a Convolutional Neural Network (CNN) to identify six types of steel surface defects.
 
-The application allows users to upload a steel surface image and receive a predicted defect category along with model confidence scores through a premium Streamlit interface.
+Beyond classification, SurfaceIQ integrates **Grad-CAM (Gradient-weighted Class Activation Mapping)** to provide visual explanations of model predictions by highlighting image regions that contribute to the predicted class.
+
+The application combines automated defect classification, prediction score visualization, and explainable AI in an interactive Streamlit interface.
 
 ## Live Demo
 
-**Try the application:**  
+**Try SurfaceIQ:**  
 https://surfaceiq-fda9zgzwgku4tvhsz8khdm.streamlit.app/
 
 ## Problem Statement
@@ -20,11 +22,11 @@ Surface defects in steel manufacturing can affect product quality, reliability, 
 
 Traditional inspection methods often require manual examination, which can be time-consuming and dependent on human expertise.
 
-SurfaceIQ explores the use of Convolutional Neural Networks (CNNs) to automate preliminary visual classification of steel surface defects.
+SurfaceIQ explores deep learning as an approach to preliminary automated classification of steel surface defects. It also incorporates visual explainability to help users understand which image regions influenced the CNN's prediction.
 
 ## Defect Categories
 
-The model classifies images into six categories:
+The model identifies six categories from the NEU Surface Defect Database.
 
 | Defect | Description |
 |---|---|
@@ -39,32 +41,37 @@ The model classifies images into six categories:
 
 SurfaceIQ uses a custom-built Convolutional Neural Network (CNN).
 
-The architecture consists of:
+### CNN architecture
 
-1. Input layer — 128 × 128 × 3 image.
-2. Convolutional layer — 32 filters with ReLU activation.
+1. Input layer — 128 × 128 × 3.
+2. Convolutional layer — 32 filters, ReLU activation.
 3. Max Pooling layer.
-4. Convolutional layer — 64 filters with ReLU activation.
+4. Convolutional layer — 64 filters, ReLU activation.
 5. Max Pooling layer.
-6. Convolutional layer — 128 filters with ReLU activation.
+6. Convolutional layer — 128 filters, ReLU activation.
 7. Max Pooling layer.
 8. Flatten layer.
-9. Dense layer — 128 neurons with ReLU activation.
+9. Dense layer — 128 neurons, ReLU activation.
 10. Dropout layer — 0.5.
-11. Output layer — 6 neurons with Softmax activation.
+11. Output layer — 6 neurons, Softmax activation.
 
-**Training configuration:**
-- Optimizer: Adam
-- Loss function: Sparse Categorical Crossentropy
-- Image size: 128 × 128
-- Batch size: 16
-- Model checkpointing and early stopping
+### Training configuration
+
+| Parameter | Configuration |
+|---|---|
+| Optimizer | Adam |
+| Loss Function | Sparse Categorical Crossentropy |
+| Image Size | 128 × 128 |
+| Batch Size | 16 |
+| Output Classes | 6 |
+| Model Checkpointing | Used |
+| Early Stopping | Used |
 
 ## Dataset
 
 The project uses the **NEU Surface Defect Database (NEU-DET)**.
 
-Dataset distribution:
+### Dataset distribution
 
 | Split | Images |
 |---|---:|
@@ -72,13 +79,21 @@ Dataset distribution:
 | Validation | 360 |
 | Total | 1,800 |
 
-Each of the six defect categories contains 240 training images and 60 validation images.
+Each of the six defect categories contains:
 
-Images are resized to 128 × 128 pixels and normalized to the range 0–1.
+- 240 training images.
+- 60 validation images.
+
+### Preprocessing
+
+- Images resized to 128 × 128 pixels.
+- Images converted to numerical arrays.
+- Pixel values normalized to the range 0–1.
+- RGB image input used by the CNN.
 
 ## Model Performance
 
-The selected CNN model achieved:
+The selected CNN model achieved the following results on the validation dataset:
 
 | Metric | Result |
 |---|---:|
@@ -86,19 +101,55 @@ The selected CNN model achieved:
 | Validation Loss | 0.1612 |
 | Correct Predictions | 333 / 360 |
 
-**Important:** These results represent performance on the NEU-DET validation dataset. They do not establish equivalent accuracy on arbitrary real-world industrial images.
+**Evaluation note:** These results represent performance on the NEU-DET validation dataset. They do not establish equivalent performance on unseen real-world industrial images.
 
-The model also showed difficulty distinguishing some Inclusion samples from Pitted Surface samples. Further testing and improvement are required before any industrial deployment.
+Further evaluation using independent datasets is required before considering industrial deployment.
+
+## Explainable AI — Grad-CAM
+
+SurfaceIQ integrates **Gradient-weighted Class Activation Mapping (Grad-CAM)** to visually explain CNN predictions.
+
+A CNN can produce a predicted class without directly showing which parts of an image influenced its decision. Grad-CAM helps address this interpretability limitation.
+
+### How Grad-CAM works
+
+1. The uploaded image is passed through the trained CNN.
+2. The model produces class scores.
+3. Gradients of the selected class score are calculated with respect to the final convolutional layer.
+4. The gradients are used to assign importance weights to feature maps.
+5. A heatmap is generated to highlight influential image regions.
+6. The heatmap is resized and overlaid on the original image.
+
+### Grad-CAM visualizations
+
+SurfaceIQ provides two visual outputs:
+
+- **Activation Heatmap:** Displays the regions that contributed to the selected class prediction.
+- **Grad-CAM Overlay:** Combines the heatmap with the original steel surface image for easier visual interpretation.
+
+Grad-CAM is an explanatory visualization, not a segmentation mask. Highlighted regions should not be interpreted as definitive defect boundaries or proof of the physical cause of a defect.
 
 ## Application Features
 
-- Image upload and preview.
-- Automated six-class defect classification.
-- Prediction confidence display.
-- Individual class score visualization.
+- Upload and preview steel surface images.
+- Automated classification into six defect categories.
+- Predicted defect category display.
+- Model score visualization for all six classes.
 - Low-confidence warning.
-- Premium dark navy user interface.
-- Online access through Streamlit Community Cloud.
+- Grad-CAM activation heatmap.
+- Grad-CAM overlay visualization.
+- Image-specific prediction and explanation handling.
+- Interactive dark-themed Streamlit interface.
+- Online deployment through Streamlit Community Cloud.
+
+## Application Workflow
+
+1. Upload a steel surface image.
+2. The application preprocesses the image.
+3. The trained CNN predicts the defect category.
+4. The application displays the predicted class and class scores.
+5. Select the Grad-CAM explanation option.
+6. View the activation heatmap and Grad-CAM overlay.
 
 ## Technologies Used
 
@@ -109,8 +160,9 @@ The model also showed difficulty distinguishing some Inclusion samples from Pitt
 | NumPy | Numerical operations |
 | Pillow | Image processing |
 | Streamlit | Web application |
-| Git & GitHub | Version control and project hosting |
+| Git & GitHub | Version control |
 | Google Colab | Model training |
+| Grad-CAM | Model explainability |
 
 ## Project Structure
 
@@ -172,15 +224,17 @@ The application will open in your browser.
 - The model was trained and evaluated using the NEU-DET dataset.
 - Validation performance may differ on images from other industrial environments.
 - Softmax scores are model outputs and are not calibrated probabilities.
+- Grad-CAM visualizations explain influential image regions but do not provide definitive defect segmentation.
 - The application is intended for preliminary classification and educational demonstration, not as a replacement for professional industrial inspection.
 
 ## Future Improvements
 
-- Improve classification of visually similar defect categories.
-- Explore transfer learning with pretrained CNN architectures.
-- Expand training data with more diverse industrial images.
-- Evaluate performance on independent real-world datasets.
-- Explore model explainability using Grad-CAM.
+- Improve classification performance across visually similar defect categories.
+- Explore transfer learning using pretrained CNN architectures.
+- Expand the dataset with more diverse industrial images.
+- Evaluate the model on independent real-world datasets.
+- Explore model optimization for faster inference.
+- Investigate additional explainability techniques.
 
 ## Author
 
@@ -190,4 +244,4 @@ GitHub: https://github.com/srini-2206
 
 ---
 
-*SurfaceIQ — Exploring Deep Learning for Industrial Quality Inspection.*
+*SurfaceIQ — Combining Deep Learning and Explainable AI for Industrial Quality Inspection.*
