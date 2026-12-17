@@ -4,8 +4,10 @@ import tensorflow as tf
 import numpy as np
 import json
 import hashlib
+
 from PIL import Image
 from pathlib import Path
+
 
 # =========================================================
 # 1. PAGE CONFIGURATION
@@ -18,6 +20,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+
 # =========================================================
 # 2. CONSTANTS
 # =========================================================
@@ -29,6 +32,9 @@ CLASS_NAMES_PATH = BASE_DIR / "class_names.json"
 
 IMG_SIZE = (128, 128)
 LOW_CONFIDENCE_THRESHOLD = 70.0
+
+LAST_CONV_LAYER = "conv2d_2"
+
 
 # =========================================================
 # 3. CUSTOM CSS
@@ -152,7 +158,7 @@ html, body, [class*="css"] {
     border-color: var(--cyan);
 }
 
-/* Image */
+/* Images */
 
 [data-testid="stImage"] img {
     border-radius: 13px;
@@ -214,6 +220,19 @@ html, body, [class*="css"] {
     margin-top: 8px;
 }
 
+/* Grad-CAM information card */
+
+.explanation-card {
+    background: linear-gradient(145deg, #142E4D, #0E2037);
+    border: 1px solid #315A82;
+    border-radius: 14px;
+    padding: 20px;
+    margin-top: 12px;
+    color: #CBD5E1;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
 /* Probability bars */
 
 div[data-testid="stProgressBar"] {
@@ -226,7 +245,7 @@ div[data-testid="stProgressBar"] > div > div {
     border-radius: 20px;
 }
 
-/* Info and warning */
+/* Alerts */
 
 .stAlert {
     border-radius: 10px;
@@ -251,6 +270,7 @@ hr {
 /* Mobile */
 
 @media (max-width: 768px) {
+
     .block-container {
         padding-left: 1rem;
         padding-right: 1rem;
@@ -267,6 +287,7 @@ hr {
     .result-class {
         font-size: 24px;
     }
+
 }
 
 </style>
@@ -274,7 +295,7 @@ hr {
 
 
 # =========================================================
-# 4. LOAD MODEL
+# 4. LOAD CNN MODEL AND CLASS NAMES
 # =========================================================
 
 @st.cache_resource
@@ -308,11 +329,16 @@ def load_class_names():
 
 
 try:
+
     model = load_model()
     class_names = load_class_names()
 
 except Exception as error:
-    st.error(f"Application initialization failed: {error}")
+
+    st.error(
+        f"Application initialization failed: {error}"
+    )
+
     st.stop()
 
 
@@ -357,29 +383,200 @@ def predict_defect(image):
             "Model output does not match the six class labels."
         )
 
-    predicted_index = int(np.argmax(predictions))
+    predicted_index = int(
+        np.argmax(predictions)
+    )
 
     return {
         "predicted_class": class_names[predicted_index],
-        "confidence": float(predictions[predicted_index]) * 100,
+        "predicted_index": predicted_index,
+        "confidence": float(
+            predictions[predicted_index]
+        ) * 100,
         "probabilities": predictions
     }
 
 
 # =========================================================
-# 7. HEADER
+# 7. GRAD-CAM MODEL
+# =========================================================
+
+@st.cache_resource
+def load_gradcam_model():
+
+    # Build model before accessing intermediate outputs
+    dummy_input = tf.zeros(
+        (1, IMG_SIZE[0], IMG_SIZE[1], 3)
+    )
+
+    _ = model(dummy_input, training=False)
+
+    gradcam_model = tf.keras.Model(
+        inputs=model.inputs,
+        outputs=[
+            model.get_layer(LAST_CONV_LAYER).output,
+            model.outputs[0]
+        ]
+    )
+
+    return gradcam_model
+
+
+# =========================================================
+# 8. GENERATE GRAD-CAM
+# =========================================================
+
+def generate_gradcam(image, predicted_index):
+
+    processed_image = preprocess_image(image)
+
+    gradcam_model = load_gradcam_model()
+
+    input_tensor = tf.convert_to_tensor(
+        processed_image,
+        dtype=tf.float32
+    )
+
+    with tf.GradientTape() as tape:
+
+        conv_outputs, predictions = gradcam_model(
+            input_tensor,
+            training=False
+        )
+
+        class_score = predictions[:, predicted_index]
+
+    gradients = tape.gradient(
+        class_score,
+        conv_outputs
+    )
+
+    if gradients is None:
+        raise ValueError(
+            "Unable to calculate Grad-CAM gradients."
+        )
+
+    # Average gradients over spatial dimensions
+    pooled_gradients = tf.reduce_mean(
+        gradients,
+        axis=(1, 2)
+    )
+
+    # Extract feature maps
+    conv_outputs = conv_outputs[0]
+
+    pooled_gradients = pooled_gradients[0]
+
+    # Weight feature maps using gradients
+    weighted_features = (
+        conv_outputs * pooled_gradients
+    )
+
+    heatmap = tf.reduce_sum(
+        weighted_features,
+        axis=-1
+    )
+
+    # Keep positive contributions
+    heatmap = tf.nn.relu(heatmap)
+
+    # Normalize heatmap
+    max_value = tf.reduce_max(heatmap)
+
+    heatmap = heatmap / (
+        max_value + tf.keras.backend.epsilon()
+    )
+
+    heatmap = heatmap.numpy()
+
+    # Resize heatmap to original image size
+    heatmap_image = Image.fromarray(
+        np.uint8(heatmap * 255)
+    )
+
+    heatmap_image = heatmap_image.resize(
+        image.size,
+        Image.Resampling.BILINEAR
+    )
+
+    heatmap = np.asarray(
+        heatmap_image,
+        dtype=np.float32
+    ) / 255.0
+
+    # Generate Jet-style colour map
+    red = np.clip(
+        1.5 - np.abs(4 * heatmap - 3),
+        0,
+        1
+    )
+
+    green = np.clip(
+        1.5 - np.abs(4 * heatmap - 2),
+        0,
+        1
+    )
+
+    blue = np.clip(
+        1.5 - np.abs(4 * heatmap - 1),
+        0,
+        1
+    )
+
+    colored_heatmap = np.stack(
+        [red, green, blue],
+        axis=-1
+    )
+
+    colored_heatmap = np.uint8(
+        colored_heatmap * 255
+    )
+
+    # Original image
+    original = np.asarray(
+        image,
+        dtype=np.float32
+    )
+
+    # Overlay heatmap on original image
+    overlay = (
+        0.35 * original +
+        0.65 * colored_heatmap
+    )
+
+    overlay = np.clip(
+        overlay,
+        0,
+        255
+    ).astype(np.uint8)
+
+    return (
+        Image.fromarray(colored_heatmap),
+        Image.fromarray(overlay)
+    )
+
+
+# =========================================================
+# 9. HEADER
 # =========================================================
 
 st.markdown("""
 <div class="navbar">
-    <div class="brand">Surface<span>IQ</span></div>
-    <div class="nav-label">INDUSTRIAL AI · QUALITY INSPECTION</div>
+
+    <div class="brand">
+        Surface<span>IQ</span>
+    </div>
+
+    <div class="nav-label">
+        INDUSTRIAL AI · QUALITY INSPECTION
+    </div>
+
 </div>
 """, unsafe_allow_html=True)
 
 
 # =========================================================
-# 8. HERO SECTION
+# 10. HERO SECTION
 # =========================================================
 
 st.markdown("""
@@ -405,7 +602,7 @@ st.divider()
 
 
 # =========================================================
-# 9. INSPECTION SECTION
+# 11. INSPECTION SECTION
 # =========================================================
 
 st.markdown(
@@ -428,7 +625,7 @@ uploaded_file = st.file_uploader(
 
 
 # =========================================================
-# 10. IMAGE VALIDATION AND DISPLAY
+# 12. IMAGE VALIDATION AND DISPLAY
 # =========================================================
 
 if uploaded_file is not None:
@@ -437,13 +634,26 @@ if uploaded_file is not None:
         uploaded_file.getvalue()
     ).hexdigest()
 
+    # Reset results when a different image is uploaded
     if st.session_state.get("image_hash") != image_hash:
+
         st.session_state["image_hash"] = image_hash
-        st.session_state.pop("prediction", None)
+
+        st.session_state.pop(
+            "prediction",
+            None
+        )
+
+        st.session_state.pop(
+            "gradcam_result",
+            None
+        )
 
     try:
 
-        image = Image.open(uploaded_file).convert("RGB")
+        image = Image.open(
+            uploaded_file
+        ).convert("RGB")
 
         st.write("")
 
@@ -452,6 +662,7 @@ if uploaded_file is not None:
             gap="large"
         )
 
+        # Image preview
         with image_col:
 
             st.markdown(
@@ -465,9 +676,11 @@ if uploaded_file is not None:
             )
 
             st.caption(
-                f"Original image: {image.width} × {image.height} pixels"
+                f"Original image: {image.width} × "
+                f"{image.height} pixels"
             )
 
+        # Classification button
         with details_col:
 
             st.markdown(
@@ -477,7 +690,11 @@ if uploaded_file is not None:
 
             st.markdown(
                 """
-                <div style="color:#94A3B8;font-size:13px;line-height:1.8;">
+                <div style="
+                    color:#94A3B8;
+                    font-size:13px;
+                    line-height:1.8;
+                ">
                     The uploaded image will be resized and processed
                     by the trained CNN model to classify the surface
                     into one of six defect categories.
@@ -490,21 +707,29 @@ if uploaded_file is not None:
 
             if st.button(
                 "Analyze Surface Image",
-                width="stretch"
+                width="stretch",
+                key="analyze_button"
             ):
 
                 with st.spinner(
                     "Analyzing image with the CNN model..."
                 ):
 
-                    prediction_result = predict_defect(image)
+                    prediction_result = predict_defect(
+                        image
+                    )
 
                     st.session_state["prediction"] = (
                         prediction_result
                     )
 
+                    st.session_state.pop(
+                        "gradcam_result",
+                        None
+                    )
+
         # =================================================
-        # 11. PREDICTION RESULTS
+        # 13. PREDICTION RESULTS
         # =================================================
 
         if "prediction" in st.session_state:
@@ -512,17 +737,24 @@ if uploaded_file is not None:
             result = st.session_state["prediction"]
 
             predicted_class = result["predicted_class"]
+
+            predicted_index = result["predicted_index"]
+
             confidence = result["confidence"]
+
             probabilities = result["probabilities"]
 
             st.write("")
             st.divider()
 
             st.markdown(
-                '<div class="section-title">Classification Results</div>',
+                '<div class="section-title">'
+                'Classification Results'
+                '</div>',
                 unsafe_allow_html=True
             )
 
+            # Prediction result card
             st.markdown(
                 f"""
                 <div class="result-card">
@@ -558,7 +790,7 @@ if uploaded_file is not None:
                 )
 
             # =================================================
-            # 12. CLASS-WISE PROBABILITY ANALYSIS
+            # 14. CLASS-WISE PROBABILITY ANALYSIS
             # =================================================
 
             st.write("")
@@ -588,17 +820,32 @@ if uploaded_file is not None:
                     "_", " "
                 ).title()
 
-                score = float(probabilities[index])
+                score = float(
+                    probabilities[index]
+                )
 
-                left, right = st.columns([4, 1])
+                left, right = st.columns(
+                    [4, 1]
+                )
 
                 with left:
-                    st.markdown(f"**{label}**")
+
+                    st.markdown(
+                        f"**{label}**"
+                    )
 
                 with right:
+
                     st.markdown(
-                        f"<div style='text-align:right;color:#7DD3FC;"
-                        f"font-weight:600;'>{score * 100:.2f}%</div>",
+                        f"""
+                        <div style="
+                            text-align:right;
+                            color:#7DD3FC;
+                            font-weight:600;
+                        ">
+                            {score * 100:.2f}%
+                        </div>
+                        """,
                         unsafe_allow_html=True
                     )
 
@@ -610,15 +857,156 @@ if uploaded_file is not None:
                 "real-world probabilities."
             )
 
+            # =================================================
+            # 15. GRAD-CAM EXPLANATION SECTION
+            # =================================================
+
+            st.write("")
+            st.divider()
+
+            st.markdown(
+                '<div class="section-title">'
+                'Visual Explanation'
+                '</div>',
+                unsafe_allow_html=True
+            )
+
+            st.markdown(
+                '<div class="section-description">'
+                'Explore which image regions contribute positively '
+                'to the selected CNN prediction using Grad-CAM.'
+                '</div>',
+                unsafe_allow_html=True
+            )
+
+            st.markdown(
+                """
+                <div class="explanation-card">
+                    Grad-CAM (Gradient-weighted Class Activation Mapping)
+                    creates a visual heatmap from the CNN's final
+                    convolutional layer. It highlights image regions
+                    that contribute positively to the selected class score.
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+
             st.write("")
 
             if st.button(
-                "Clear Current Inspection",
-                width="stretch"
+                "Explain Prediction with Grad-CAM",
+                width="stretch",
+                key="gradcam_button"
             ):
 
-                st.session_state.pop("prediction", None)
-                st.session_state.pop("image_hash", None)
+                try:
+
+                    with st.spinner(
+                        "Generating Grad-CAM visualization..."
+                    ):
+
+                        heatmap_image, overlay_image = generate_gradcam(
+                            image,
+                            predicted_index
+                        )
+
+                        st.session_state["gradcam_result"] = {
+                            "heatmap": heatmap_image,
+                            "overlay": overlay_image
+                        }
+
+                except Exception as error:
+
+                    st.error(
+                        f"Unable to generate Grad-CAM: {error}"
+                    )
+
+            # Display Grad-CAM results
+            if "gradcam_result" in st.session_state:
+
+                gradcam_result = st.session_state[
+                    "gradcam_result"
+                ]
+
+                st.write("")
+
+                st.markdown(
+                    '<div class="section-title">'
+                    'Grad-CAM Visualization Results'
+                    '</div>',
+                    unsafe_allow_html=True
+                )
+
+                heatmap_col, overlay_col = st.columns(
+                    2,
+                    gap="large"
+                )
+
+                with heatmap_col:
+
+                    st.markdown(
+                        "**Activation Heatmap**"
+                    )
+
+                    st.image(
+                        gradcam_result["heatmap"],
+                        width="stretch"
+                    )
+
+                    st.caption(
+                        "Colour representation of positive "
+                        "class-related activation strength."
+                    )
+
+                with overlay_col:
+
+                    st.markdown(
+                        "**Grad-CAM Overlay**"
+                    )
+
+                    st.image(
+                        gradcam_result["overlay"],
+                        width="stretch"
+                    )
+
+                    st.caption(
+                        "Heatmap blended with the original steel image."
+                    )
+
+                st.info(
+                    "Grad-CAM is a model explanation visualization, "
+                    "not a defect segmentation mask. Highlighted regions "
+                    "do not prove the physical location or cause of a defect."
+                )
+
+            # =================================================
+            # 16. CLEAR CURRENT INSPECTION
+            # =================================================
+
+            st.write("")
+            st.divider()
+
+            if st.button(
+                "Clear Current Inspection",
+                width="stretch",
+                key="clear_button"
+            ):
+
+                st.session_state.pop(
+                    "prediction",
+                    None
+                )
+
+                st.session_state.pop(
+                    "gradcam_result",
+                    None
+                )
+
+                st.session_state.pop(
+                    "image_hash",
+                    None
+                )
+
                 st.rerun()
 
     except Exception as error:
@@ -635,7 +1023,7 @@ else:
 
 
 # =========================================================
-# 13. ABOUT THE PROJECT
+# 17. ABOUT THE PROJECT
 # =========================================================
 
 st.write("")
@@ -669,8 +1057,21 @@ NEU Surface Defect Database (NEU-DET)
 </b>
 and processes images resized to 128 × 128 pixels.
 
-The system provides a predicted defect category and
-class-wise model output scores to support visual quality inspection.
+The system provides a predicted defect category,
+class-wise model output scores and Grad-CAM visualizations
+to support visual quality inspection.
 
+</div>
+""", unsafe_allow_html=True)
+
+
+# =========================================================
+# 18. FOOTER
+# =========================================================
+
+st.markdown("""
+<div class="footer">
+    SurfaceIQ · AI-Powered Industrial Surface Inspection<br>
+    CNN Classification and Grad-CAM Visualization
 </div>
 """, unsafe_allow_html=True)
